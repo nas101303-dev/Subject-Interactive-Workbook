@@ -1,12 +1,14 @@
 import { ArrowRight, BookOpen, GraduationCap, UserCheck } from 'lucide-react';
 import { HERO_IMAGE_PATH } from '../lib/covers';
 import type { AppMode } from '../types';
+import { AuthDiagnosticNotice, type AuthErrorState } from './AuthDiagnosticNotice';
 
 interface WelcomePageProps {
   mode: AppMode;
   userEmail: string | null;
   isLecturer: boolean;
-  authError: string | null;
+  authError: AuthErrorState | null;
+  onRetryRedirect: () => void;
   subjectCount: number;
   chapterCount: number;
   workbookCount: number;
@@ -19,6 +21,7 @@ export function WelcomePage({
   userEmail,
   isLecturer,
   authError,
+  onRetryRedirect,
   subjectCount,
   chapterCount,
   workbookCount,
@@ -111,11 +114,7 @@ export function WelcomePage({
               )}
             </div>
 
-            {authError && (
-              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {authError}
-              </p>
-            )}
+            <AuthDiagnosticNotice error={authError} onRetryRedirect={onRetryRedirect} />
 
             {/* Tabular Curriculum Summary */}
             <div className="pt-4 border-t border-slate-100 grid grid-cols-3 gap-4 max-w-md">

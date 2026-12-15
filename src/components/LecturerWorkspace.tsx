@@ -49,12 +49,15 @@ import {
   type Visibility,
   type Workbook,
 } from '../types';
+import { AuthDiagnosticNotice, type AuthErrorState } from './AuthDiagnosticNotice';
 import { ConfirmDialog } from './ConfirmDialog';
 import { WorkbookStage } from './WorkbookStage';
 
 interface LecturerWorkspaceProps {
   user: User | null;
   authReady: boolean;
+  authBusy: boolean;
+  authError: AuthErrorState | null;
   isAdmin: boolean;
   isLecturer: boolean;
   subjects: Subject[];
@@ -62,6 +65,7 @@ interface LecturerWorkspaceProps {
   workbooks: Workbook[];
   loading: boolean;
   onSignIn: () => void;
+  onRetryRedirect: () => void;
   onSignOut: () => void;
   onSwitchToStudent: () => void;
   onRefreshData: () => Promise<void>;
@@ -72,6 +76,8 @@ type StudioTab = 'curriculum' | 'staff';
 export function LecturerWorkspace({
   user,
   authReady,
+  authBusy,
+  authError,
   isAdmin,
   isLecturer,
   subjects,
@@ -79,6 +85,7 @@ export function LecturerWorkspace({
   workbooks,
   loading,
   onSignIn,
+  onRetryRedirect,
   onSignOut,
   onSwitchToStudent,
   onRefreshData,
@@ -211,10 +218,11 @@ export function LecturerWorkspace({
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
+            disabled={authBusy}
             onClick={onSignIn}
-            className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
-            Sign In with Google
+            {authBusy ? 'Signing In...' : 'Sign In with Google'}
           </button>
           <button
             type="button"
@@ -224,6 +232,11 @@ export function LecturerWorkspace({
             Continue as Student
           </button>
         </div>
+        {authError && (
+          <div className="mt-5">
+            <AuthDiagnosticNotice error={authError} onRetryRedirect={onRetryRedirect} />
+          </div>
+        )}
       </div>
     );
   }

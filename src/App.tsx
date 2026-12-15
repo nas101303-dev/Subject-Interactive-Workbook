@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { type AuthErrorState } from './components/AuthDiagnosticNotice';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { LecturerWorkspace } from './components/LecturerWorkspace';
@@ -15,7 +23,7 @@ function WorkspaceApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorState | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isLecturer, setIsLecturer] = useState(false);
 
@@ -28,6 +36,20 @@ function WorkspaceApp() {
   const [selectedWorkbookId, setSelectedWorkbookId] = useState<string | null>(null);
 
   useEffect(() => {
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          setMode('lecturer');
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code || '';
+        setAuthError({
+          code,
+          message: err instanceof Error ? err.message : 'Redirect sign-in failed.',
+        });
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
@@ -41,7 +63,10 @@ function WorkspaceApp() {
         setIsAdmin(roleState.isAdmin);
         setIsLecturer(roleState.isLecturer);
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to verify account role.');
+        setAuthError({
+          code: '',
+          message: err instanceof Error ? err.message : 'Unable to verify account role.',
+        });
       } finally {
         setAuthReady(true);
       }
@@ -73,10 +98,27 @@ function WorkspaceApp() {
       await signInWithPopup(auth, googleProvider);
       setMode('lecturer');
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Sign-in was cancelled or failed.'
-      );
+      const code = (err as { code?: string })?.code || '';
+      setAuthError({
+        code,
+        message: err instanceof Error ? err.message : 'Sign-in was cancelled or failed.',
+      });
     } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      setAuthError({
+        code,
+        message: err instanceof Error ? err.message : 'Redirect sign-in failed.',
+      });
       setAuthBusy(false);
     }
   };
@@ -174,6 +216,7 @@ function WorkspaceApp() {
           userEmail={user?.email ?? null}
           isLecturer={isLecturer}
           authError={authError}
+          onRetryRedirect={() => void handleRedirectSignIn()}
           subjectCount={studentSubjects.length}
           chapterCount={studentChapters.length}
           workbookCount={studentWorkbooks.length}
@@ -213,6 +256,8 @@ function WorkspaceApp() {
           <LecturerWorkspace
             user={user}
             authReady={authReady}
+            authBusy={authBusy}
+            authError={authError}
             isAdmin={isAdmin}
             isLecturer={isLecturer}
             subjects={subjects}
@@ -220,6 +265,7 @@ function WorkspaceApp() {
             workbooks={workbooks}
             loading={dataLoading}
             onSignIn={() => void handleSignIn()}
+            onRetryRedirect={() => void handleRedirectSignIn()}
             onSignOut={() => void handleSignOut()}
             onSwitchToStudent={() => {
               setMode('student');
