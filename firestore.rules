@@ -1,0 +1,283 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Security Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped primary admin / head lecturer
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nas101303@gmail.com';
+    }
+
+    // Verified lecturer: primary admin OR explicitly granted in /lecturers/{uid}
+    function isLecturer() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/lecturers/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['student', 'lecturer'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLecturerGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSubject(data, subjectId) {
+      return data.keys().hasAll([
+          'id', 'code', 'title', 'description', 'term',
+          'coverKey', 'visibility', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'title', 'description', 'term',
+          'coverKey', 'visibility', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == subjectId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.term is string && data.term.size() <= 48 &&
+        data.coverKey in ['optics', 'geometry', 'studio', 'minimal'] &&
+        data.visibility in ['public', 'draft'] &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChapter(data, chapterId) {
+      return data.keys().hasAll([
+          'id', 'subjectId', 'unitNumber', 'title', 'summary',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'subjectId', 'unitNumber', 'title', 'summary',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == chapterId &&
+        isValidId(data.subjectId) &&
+        data.unitNumber is number && data.unitNumber >= 1 && data.unitNumber <= 999 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.summary is string && data.summary.size() <= 1000 &&
+        data.visibility in ['public', 'draft'] &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkbook(data, workbookId) {
+      return data.keys().hasAll([
+          'id', 'subjectId', 'chapterId', 'title', 'description',
+          'fileName', 'estimatedMinutes', 'htmlContent',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'subjectId', 'chapterId', 'title', 'description',
+          'fileName', 'estimatedMinutes', 'htmlContent',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == workbookId &&
+        isValidId(data.subjectId) &&
+        isValidId(data.chapterId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.estimatedMinutes is number && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 600 &&
+        data.htmlContent is string && data.htmlContent.size() >= 1 && data.htmlContent.size() <= 800000 &&
+        data.visibility in ['public', 'draft'] &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // User Profiles (PII isolated to owner or primary admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        (incoming().role == 'student' || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Lecturer RBAC Directory (Managed exclusively by primary admin)
+    match /lecturers/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidLecturerGrant(incoming(), userId) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidLecturerGrant(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'grantedBy']);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Subjects (Publicly readable when published; full CRUD for verified lecturers)
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (existing().visibility == 'public' || isLecturer());
+      allow list: if resource.data.visibility == 'public' || isLecturer();
+
+      allow create: if isLecturer() &&
+        isValidId(subjectId) &&
+        isValidSubject(incoming(), subjectId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isLecturer() &&
+        isValidId(subjectId) &&
+        isValidSubject(incoming(), subjectId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'title', 'description', 'term', 'coverKey', 'visibility', 'updatedAt'
+        ]);
+
+      allow delete: if isLecturer() && isValidId(subjectId);
+    }
+
+    // Syllabus Chapters / Units (Bound to an existing Subject)
+    match /chapters/{chapterId} {
+      allow get: if isValidId(chapterId) && (existing().visibility == 'public' || isLecturer());
+      allow list: if resource.data.visibility == 'public' || isLecturer();
+
+      allow create: if isLecturer() &&
+        isValidId(chapterId) &&
+        isValidChapter(incoming(), chapterId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+
+      allow update: if isLecturer() &&
+        isValidId(chapterId) &&
+        isValidChapter(incoming(), chapterId) &&
+        incoming().subjectId == existing().subjectId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'unitNumber', 'title', 'summary', 'visibility', 'updatedAt'
+        ]);
+
+      allow delete: if isLecturer() && isValidId(chapterId);
+    }
+
+    // Interactive HTML Workbooks (Bound to an existing Subject and Chapter)
+    match /workbooks/{workbookId} {
+      allow get: if isValidId(workbookId) && (existing().visibility == 'public' || isLecturer());
+      allow list: if resource.data.visibility == 'public' || isLecturer();
+
+      allow create: if isLecturer() &&
+        isValidId(workbookId) &&
+        isValidWorkbook(incoming(), workbookId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/subjects/$(incoming().subjectId)) &&
+        exists(/databases/$(database)/documents/chapters/$(incoming().chapterId));
+
+      allow update: if isLecturer() &&
+        isValidId(workbookId) &&
+        isValidWorkbook(incoming(), workbookId) &&
+        incoming().subjectId == existing().subjectId &&
+        incoming().chapterId == existing().chapterId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'fileName', 'estimatedMinutes', 'htmlContent', 'visibility', 'updatedAt'
+        ]);
+
+      allow delete: if isLecturer() && isValidId(workbookId);
+    }
+  }
+}

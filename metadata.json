@@ -1,0 +1,6 @@
+{
+  "name": "FolioLab",
+  "description": "Interactive academic workbook studio for lecturers to organize syllabi and publish HTML learning modules, and for students to explore subject workbooks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
