@@ -37,7 +37,7 @@ function createWorkbookSrcDoc(html: string, workbookId: string): string {
   const bridge = `<script ${STORAGE_BRIDGE_MARKER}>\n(() => {\n  const values = ${seed};\n  const notify = (operation, key, value) => {\n    try { window.parent.postMessage({ __workbookStorageBridge: true, operation, key, value }, '*'); } catch (_) {}\n  };\n  const storage = {\n    get length() { return Object.keys(values).length; },\n    key(index) { return Object.keys(values)[index] ?? null; },\n    getItem(key) { key = String(key); return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null; },\n    setItem(key, value) { key = String(key); value = String(value); values[key] = value; notify('set', key, value); },\n    removeItem(key) { key = String(key); delete values[key]; notify('remove', key); },\n    clear() { Object.keys(values).forEach(key => delete values[key]); notify('clear'); }\n  };\n  try { Object.defineProperty(window, 'localStorage', { configurable: true, value: storage }); } catch (error) { console.warn('Workbook storage bridge unavailable:', error); }\n})();\n</script>`;
 
   if (new RegExp(`<script\\b[^>]*${STORAGE_BRIDGE_MARKER}`, 'i').test(html)) return html;
-  if (/<head\\b[^>]*>/i.test(html)) return html.replace(/<head\\b[^>]*>/i, (head) => `${head}${bridge}`);
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\\b[^>]*>/i, (head) => `${head}${bridge}`);
   return `${bridge}${html}`;
 }
 
