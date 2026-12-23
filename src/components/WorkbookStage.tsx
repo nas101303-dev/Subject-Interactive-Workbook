@@ -27,12 +27,12 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMediaPanel, setShowMediaPanel] = useState(true);
   const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
-  const [liveSiteMode, setLiveSiteMode] = useState(false);
+  const [preferUploadedHtml, setPreferUploadedHtml] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     setRuntimeErrors([]);
-    setLiveSiteMode(false);
+    setPreferUploadedHtml(false);
   }, [workbook?.id, instanceKey]);
 
   useEffect(() => {
@@ -76,6 +76,8 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
     typeof window !== 'undefined' &&
     Boolean(externalModuleOrigin) &&
     externalModuleOrigin !== window.location.origin;
+
+  const liveSiteMode = canUseLiveSiteMode && !preferUploadedHtml;
 
   const blockingIssues = useMemo(
     () =>
@@ -220,29 +222,54 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
         </div>
       )}
 
-      {/* External ES-Module CORS Notice */}
+      {/* External ES-Module Live Site Notice */}
       {externalModuleOrigin && (
-        <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div
+          className={
+            liveSiteMode
+              ? 'px-5 py-3 bg-blue-50 border-b border-blue-200 text-blue-950 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0'
+              : 'px-5 py-3 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0'
+          }
+        >
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 font-semibold">
-              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>External JS/CSS bundle detected ({externalModuleOrigin})</span>
+              <AlertCircle
+                className={`w-4 h-4 shrink-0 ${liveSiteMode ? 'text-blue-700' : 'text-amber-700'}`}
+              />
+              <span>
+                {liveSiteMode
+                  ? `Live Site Mode active (${externalModuleOrigin})`
+                  : `External JS/CSS bundle detected (${externalModuleOrigin})`}
+              </span>
             </div>
-            <p className="pl-6 text-amber-900">
-              If the workbook appears blank due to CORS, add{' '}
-              <span className="font-mono">Access-Control-Allow-Origin: *</span> on{' '}
-              <span className="font-mono">/assets/*</span> on that Netlify site
-              {canUseLiveSiteMode ? ' or switch to Live Site Mode.' : '.'}
+            <p className={`pl-6 ${liveSiteMode ? 'text-blue-900' : 'text-amber-900'}`}>
+              {liveSiteMode
+                ? 'Loaded directly from its own origin so navigation links, routes, and interactive state work natively.'
+                : 'If navigation links refresh or appear blank, add Access-Control-Allow-Origin: * on /assets/* on that site' +
+                  (canUseLiveSiteMode ? ' or switch back to Live Site Mode.' : '.')}
             </p>
           </div>
           {canUseLiveSiteMode && (
-            <button
-              type="button"
-              onClick={() => setLiveSiteMode((v) => !v)}
-              className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {liveSiteMode ? 'Use Uploaded HTML' : 'Load Live Site Mode'}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {liveSiteMode && (
+                <a
+                  href={`${externalModuleOrigin}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-lg whitespace-nowrap"
+                >
+                  Open Tab
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreferUploadedHtml((v) => !v)}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {liveSiteMode ? 'Use Uploaded HTML' : 'Load Live Site Mode'}
+              </button>
+            </div>
           )}
         </div>
       )}

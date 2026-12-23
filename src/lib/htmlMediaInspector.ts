@@ -303,12 +303,96 @@ try{
 var makeStore=function(){var m={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},setItem:function(k,v){m[String(k)]=String(v);},removeItem:function(k){delete m[String(k)];},clear:function(){m={};},key:function(i){var keys=Object.keys(m);return i>=0&&i<keys.length?keys[i]:null;},get length(){return Object.keys(m).length;}};};
 try{var t=window.localStorage;t.getItem('__t');}catch(e){try{Object.defineProperty(window,'localStorage',{value:makeStore(),configurable:true});}catch(_){}}
 try{var s=window.sessionStorage;s.getItem('__t');}catch(e){try{Object.defineProperty(window,'sessionStorage',{value:makeStore(),configurable:true});}catch(_){}}
-try{if(window.history){var origR=window.history.replaceState,origP=window.history.pushState;window.history.replaceState=function(){try{return origR.apply(this,arguments);}catch(_){}};window.history.pushState=function(){try{return origP.apply(this,arguments);}catch(_){}};}}catch(_){}
+var virtualHash='';
+var setHashSafely=function(rawHash){
+  if(!rawHash||rawHash[0]!=='#')return;
+  var prev=virtualHash||window.location.hash||'';
+  virtualHash=rawHash;
+  var updated=false;
+  try{
+    if(window.location.hash!==rawHash){window.location.hash=rawHash;}
+    updated=(window.location.hash===rawHash);
+  }catch(_){}
+  if(!updated){
+    try{
+      var base=String(window.location.href||'about:srcdoc').split('#')[0];
+      var ev=typeof HashChangeEvent==='function'
+        ?new HashChangeEvent('hashchange',{oldURL:base+prev,newURL:base+rawHash})
+        :new Event('hashchange');
+      window.dispatchEvent(ev);
+    }catch(_){}
+  }
+};
+var scrollToHash=function(rawHash){
+  if(!rawHash||rawHash==='#'||rawHash==='#top'){
+    try{window.scrollTo({top:0,behavior:'smooth'});}catch(_){try{window.scrollTo(0,0);}catch(__){}}
+    return;
+  }
+  var id=rawHash.slice(1);
+  try{id=decodeURIComponent(id);}catch(_){}
+  var el=document.getElementById(id)||(document.getElementsByName?document.getElementsByName(id)[0]:null);
+  if(el&&el.scrollIntoView){try{el.scrollIntoView({behavior:'smooth',block:'start'});}catch(_){el.scrollIntoView();}}
+};
+try{
+  if(window.history){
+    var origR=window.history.replaceState,origP=window.history.pushState;
+    var wrapHistory=function(orig,isPush){
+      return function(state,title,url){
+        try{return orig.apply(this,arguments);}catch(_){
+          if(typeof url==='string'){
+            var hashIdx=url.indexOf('#');
+            if(hashIdx>=0){setHashSafely(url.slice(hashIdx));}
+            if(isPush){try{window.dispatchEvent(new PopStateEvent('popstate',{state:state}));}catch(__){}}
+          }
+        }
+      };
+    };
+    window.history.replaceState=wrapHistory(origR,false);
+    window.history.pushState=wrapHistory(origP,true);
+  }
+}catch(_){}
+window.addEventListener('click',function(ev){
+  if(!ev||ev.defaultPrevented||ev.button!==0||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;
+  var node=(ev.composedPath&&ev.composedPath()[0])||ev.target;
+  var a=node&&node.closest?node.closest('a[href]'):null;
+  if(!a)return;
+  var target=a.getAttribute('target');
+  if(target&&target!=='_self')return;
+  var raw=a.getAttribute('href');
+  if(!raw)return;
+  if(raw[0]==='#'){
+    ev.preventDefault();
+    setHashSafely(raw);
+    scrollToHash(raw);
+    return;
+  }
+  if(raw[0]==='/'&&raw[1]!=='/'){
+    ev.preventDefault();
+    var hashIdx=raw.indexOf('#');
+    if(hashIdx>=0){
+      var h=raw.slice(hashIdx);
+      setHashSafely(h);
+      scrollToHash(h);
+    }else{
+      try{window.dispatchEvent(new PopStateEvent('popstate',{state:null}));}catch(_){}
+    }
+  }
+},false);
 var report=function(msg){try{window.parent.postMessage({type:'__workbook_runtime_error',message:String(msg||'Runtime error').slice(0,300)},'*');}catch(_){}};
 window.addEventListener('error',function(ev){if(ev&&ev.message){report(ev.message+(ev.lineno?' (line '+ev.lineno+')':''));}});
 window.addEventListener('unhandledrejection',function(ev){var r=ev&&ev.reason;report(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});
 }catch(_){}
 })();</script>`;
+
+const COMMON_CDN_HOSTS = new Set([
+  'cdn.jsdelivr.net',
+  'unpkg.com',
+  'cdnjs.cloudflare.com',
+  'esm.sh',
+  'cdn.skypack.dev',
+  'cdn.tailwindcss.com',
+  'ga.jspm.io',
+]);
 
 export function detectExternalModuleOrigin(htmlContent: string): string | null {
   if (!htmlContent || typeof DOMParser === 'undefined') return null;
@@ -320,7 +404,7 @@ export function detectExternalModuleOrigin(htmlContent: string): string | null {
       if (!raw) continue;
       try {
         const parsed = new URL(raw);
-        if (parsed.protocol === 'https:') {
+        if (parsed.protocol === 'https:' && !COMMON_CDN_HOSTS.has(parsed.hostname.toLowerCase())) {
           return parsed.origin;
         }
       } catch {
