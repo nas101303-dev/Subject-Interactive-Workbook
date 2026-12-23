@@ -97,7 +97,7 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
 
     window.addEventListener('message', handleStorageMessage);
     return () => window.removeEventListener('message', handleStorageMessage);
-  }, [workbook?.id]);
+  }, [workbook?.id, instanceKey]);
 
   const mediaAudit = useMemo(() => {
     if (!workbook) return { diagnostics: [], companionEmbeds: [] };
