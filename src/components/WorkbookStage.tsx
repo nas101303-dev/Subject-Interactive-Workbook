@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -12,6 +12,35 @@ import {
 import { inspectWorkbookHtmlMedia } from '../lib/htmlMediaInspector';
 import type { Chapter, Subject, Workbook } from '../types';
 
+const STORAGE_BRIDGE_MARKER = 'data-workbook-storage-bridge';
+
+function createWorkbookSrcDoc(html: string, workbookId: string): string {
+  const storageKey = `interactive-workbook-storage:${workbookId}`;
+  let initialStorage: Record<string, string> = {};
+
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    if (saved) {
+      const parsed: unknown = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        initialStorage = Object.fromEntries(
+          Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+        );
+      }
+    }
+  } catch (error) {
+    console.warn('Workbook progress could not be loaded from this browser:', error);
+  }
+
+  // Escape HTML-sensitive characters so saved values cannot terminate the injected script.
+  const seed = JSON.stringify(initialStorage).replace(/</g, '\\u003c');
+  const bridge = `<script ${STORAGE_BRIDGE_MARKER}>\n(() => {\n  const values = ${seed};\n  const notify = (operation, key, value) => {\n    try { window.parent.postMessage({ __workbookStorageBridge: true, operation, key, value }, '*'); } catch (_) {}\n  };\n  const storage = {\n    get length() { return Object.keys(values).length; },\n    key(index) { return Object.keys(values)[index] ?? null; },\n    getItem(key) { key = String(key); return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null; },\n    setItem(key, value) { key = String(key); value = String(value); values[key] = value; notify('set', key, value); },\n    removeItem(key) { key = String(key); delete values[key]; notify('remove', key); },\n    clear() { Object.keys(values).forEach(key => delete values[key]); notify('clear'); }\n  };\n  try { Object.defineProperty(window, 'localStorage', { configurable: true, value: storage }); } catch (error) { console.warn('Workbook storage bridge unavailable:', error); }\n})();\n</script>`;
+
+  if (new RegExp(`<script\\b[^>]*${STORAGE_BRIDGE_MARKER}`, 'i').test(html)) return html;
+  if (/<head\\b[^>]*>/i.test(html)) return html.replace(/<head\\b[^>]*>/i, (head) => `${head}${bridge}`);
+  return `${bridge}${html}`;
+}
+
 interface WorkbookStageProps {
   subject: Subject | null;
   chapter: Chapter | null;
@@ -22,6 +51,53 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
   const [instanceKey, setInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMediaPanel, setShowMediaPanel] = useState(true);
+  const workbookFrameRef = useRef<HTMLIFrameElement>(null);
+
+  const workbookSrcDoc = useMemo(
+    () => (workbook ? createWorkbookSrcDoc(workbook.htmlContent, workbook.id) : ''),
+    [workbook]
+  );
+
+  useEffect(() => {
+    if (!workbook) return;
+    const frame = workbookFrameRef.current;
+    if (!frame) return;
+
+    const handleStorageMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return;
+      const message = event.data;
+      if (!message || message.__workbookStorageBridge !== true) return;
+
+      const key = `interactive-workbook-storage:${workbook.id}`;
+      let values: Record<string, string> = {};
+      try {
+        const saved = window.localStorage.getItem(key);
+        if (saved) {
+          const parsed: unknown = JSON.parse(saved);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            values = Object.fromEntries(
+              Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+            );
+          }
+        }
+        if (message.operation === 'set' && typeof message.key === 'string' && typeof message.value === 'string') {
+          values[message.key] = message.value;
+        } else if (message.operation === 'remove' && typeof message.key === 'string') {
+          delete values[message.key];
+        } else if (message.operation === 'clear') {
+          values = {};
+        } else {
+          return;
+        }
+        window.localStorage.setItem(key, JSON.stringify(values));
+      } catch (error) {
+        console.warn('Workbook progress could not be saved in this browser:', error);
+      }
+    };
+
+    window.addEventListener('message', handleStorageMessage);
+    return () => window.removeEventListener('message', handleStorageMessage);
+  }, [workbook?.id]);
 
   const mediaAudit = useMemo(() => {
     if (!workbook) return { diagnostics: [], companionEmbeds: [] };
@@ -230,7 +306,8 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
         <iframe
           key={`${workbook.id}-${instanceKey}`}
           title={workbook.title}
-          srcDoc={workbook.htmlContent}
+          ref={workbookFrameRef}
+          srcDoc={workbookSrcDoc}
           sandbox="allow-scripts allow-forms allow-modals allow-popups allow-presentation"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
           allowFullScreen
