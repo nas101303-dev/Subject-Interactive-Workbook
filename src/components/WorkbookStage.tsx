@@ -9,7 +9,11 @@ import {
   PlayCircle,
   RotateCcw,
 } from 'lucide-react';
-import { inspectWorkbookHtmlMedia, prepareWorkbookSrcDoc } from '../lib/htmlMediaInspector';
+import {
+  detectExternalModuleOrigin,
+  inspectWorkbookHtmlMedia,
+  prepareWorkbookSrcDoc,
+} from '../lib/htmlMediaInspector';
 import type { Chapter, Subject, Workbook } from '../types';
 
 interface WorkbookStageProps {
@@ -23,10 +27,12 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMediaPanel, setShowMediaPanel] = useState(true);
   const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
+  const [liveSiteMode, setLiveSiteMode] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     setRuntimeErrors([]);
+    setLiveSiteMode(false);
   }, [workbook?.id, instanceKey]);
 
   useEffect(() => {
@@ -58,6 +64,18 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
     if (!workbook || !workbook.htmlContent?.trim()) return '';
     return prepareWorkbookSrcDoc(workbook.htmlContent);
   }, [workbook]);
+
+  const externalModuleOrigin = useMemo(() => {
+    if (!workbook || !workbook.htmlContent) return null;
+    const origin = detectExternalModuleOrigin(workbook.htmlContent);
+    if (!origin) return null;
+    return origin;
+  }, [workbook]);
+
+  const canUseLiveSiteMode =
+    typeof window !== 'undefined' &&
+    Boolean(externalModuleOrigin) &&
+    externalModuleOrigin !== window.location.origin;
 
   const blockingIssues = useMemo(
     () =>
@@ -202,8 +220,35 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
         </div>
       )}
 
+      {/* External ES-Module CORS Notice */}
+      {externalModuleOrigin && (
+        <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>External JS/CSS bundle detected ({externalModuleOrigin})</span>
+            </div>
+            <p className="pl-6 text-amber-900">
+              If the workbook appears blank due to CORS, add{' '}
+              <span className="font-mono">Access-Control-Allow-Origin: *</span> on{' '}
+              <span className="font-mono">/assets/*</span> on that Netlify site
+              {canUseLiveSiteMode ? ' or switch to Live Site Mode.' : '.'}
+            </p>
+          </div>
+          {canUseLiveSiteMode && (
+            <button
+              type="button"
+              onClick={() => setLiveSiteMode((v) => !v)}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {liveSiteMode ? 'Use Uploaded HTML' : 'Load Live Site Mode'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Runtime Error Banner if the Uploaded HTML Script Fails */}
-      {runtimeErrors.length > 0 && (
+      {runtimeErrors.length > 0 && !liveSiteMode && (
         <div className="px-5 py-3 bg-red-50 border-b border-red-200 text-red-950 text-xs space-y-1 shrink-0">
           <div className="flex items-center gap-2 font-semibold">
             <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
@@ -240,7 +285,6 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
                     src={embed.embedUrl}
                     title={embed.title}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                    allowFullScreen
                     referrerPolicy="strict-origin-when-cross-origin"
                     className="w-full h-full border-0"
                   />
@@ -284,21 +328,37 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
               : 'bg-slate-50'
           }
         >
-          <iframe
-            ref={iframeRef}
-            key={`${workbook.id}-${instanceKey}`}
-            title={workbook.title}
-            srcDoc={preparedSrcDoc}
-            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-presentation allow-downloads"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-            allowFullScreen
-            referrerPolicy="strict-origin-when-cross-origin"
-            className={
-              isFullscreen
-                ? 'flex-1 w-full min-h-[420px] border-0 bg-white'
-                : 'w-full h-[640px] border-0 bg-white'
-            }
-          />
+          {liveSiteMode && canUseLiveSiteMode && externalModuleOrigin ? (
+            <iframe
+              ref={iframeRef}
+              key={`${workbook.id}-live-${instanceKey}`}
+              title={workbook.title}
+              src={`${externalModuleOrigin}/`}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-presentation allow-downloads"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+              referrerPolicy="strict-origin-when-cross-origin"
+              className={
+                isFullscreen
+                  ? 'flex-1 w-full min-h-[420px] border-0 bg-white'
+                  : 'w-full h-[640px] border-0 bg-white'
+              }
+            />
+          ) : (
+            <iframe
+              ref={iframeRef}
+              key={`${workbook.id}-${instanceKey}`}
+              title={workbook.title}
+              srcDoc={preparedSrcDoc}
+              sandbox="allow-scripts allow-forms allow-modals allow-popups allow-presentation allow-downloads"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+              referrerPolicy="strict-origin-when-cross-origin"
+              className={
+                isFullscreen
+                  ? 'flex-1 w-full min-h-[420px] border-0 bg-white'
+                  : 'w-full h-[640px] border-0 bg-white'
+              }
+            />
+          )}
         </div>
       )}
     </div>

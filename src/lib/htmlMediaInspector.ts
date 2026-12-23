@@ -310,14 +310,47 @@ window.addEventListener('unhandledrejection',function(ev){var r=ev&&ev.reason;re
 }catch(_){}
 })();</script>`;
 
+export function detectExternalModuleOrigin(htmlContent: string): string | null {
+  if (!htmlContent || typeof DOMParser === 'undefined') return null;
+  try {
+    const doc = new DOMParser().parseFromString(htmlContent, 'text/html');
+    const scripts = Array.from(doc.querySelectorAll('script[type="module"][src]'));
+    for (const s of scripts) {
+      const raw = s.getAttribute('src')?.trim();
+      if (!raw) continue;
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'https:') {
+          return parsed.origin;
+        }
+      } catch {
+        // ignore relative paths
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function prepareWorkbookSrcDoc(htmlContent: string): string {
   if (!htmlContent) return '';
-  if (/<head[^>]*>/i.test(htmlContent)) {
-    return htmlContent.replace(/<head[^>]*>/i, (match) => `${match}\n${SANDBOX_SHIM_SCRIPT}`);
+  // Remove crossorigin from stylesheet links so opaque-origin srcDoc doesn't fail CSS loads unnecessarily
+  const cleaned = htmlContent.replace(
+    /<link\b([^>]*?)\s+crossorigin(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?([^>]*)>/gi,
+    (full, before: string, after: string) => {
+      if (/rel\s*=\s*["']?stylesheet["']?/i.test(full)) {
+        return `<link${before}${after}>`;
+      }
+      return full;
+    }
+  );
+  if (/<head[^>]*>/i.test(cleaned)) {
+    return cleaned.replace(/<head[^>]*>/i, (match) => `${match}\n${SANDBOX_SHIM_SCRIPT}`);
   }
-  if (/<html[^>]*>/i.test(htmlContent)) {
-    return htmlContent.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${SANDBOX_SHIM_SCRIPT}</head>`);
+  if (/<html[^>]*>/i.test(cleaned)) {
+    return cleaned.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${SANDBOX_SHIM_SCRIPT}</head>`);
   }
-  return `<!doctype html><html><head><meta charset="UTF-8">${SANDBOX_SHIM_SCRIPT}</head><body>${htmlContent}</body></html>`;
+  return `<!doctype html><html><head><meta charset="UTF-8">${SANDBOX_SHIM_SCRIPT}</head><body>${cleaned}</body></html>`;
 }
 
