@@ -297,3 +297,27 @@ export function replaceLocalVideoInHtml(
 
   return '<!doctype html>\n' + doc.documentElement.outerHTML;
 }
+
+const SANDBOX_SHIM_SCRIPT = `<script>(function(){
+try{
+var makeStore=function(){var m={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},setItem:function(k,v){m[String(k)]=String(v);},removeItem:function(k){delete m[String(k)];},clear:function(){m={};},key:function(i){var keys=Object.keys(m);return i>=0&&i<keys.length?keys[i]:null;},get length(){return Object.keys(m).length;}};};
+try{var t=window.localStorage;t.getItem('__t');}catch(e){try{Object.defineProperty(window,'localStorage',{value:makeStore(),configurable:true});}catch(_){}}
+try{var s=window.sessionStorage;s.getItem('__t');}catch(e){try{Object.defineProperty(window,'sessionStorage',{value:makeStore(),configurable:true});}catch(_){}}
+try{if(window.history){var origR=window.history.replaceState,origP=window.history.pushState;window.history.replaceState=function(){try{return origR.apply(this,arguments);}catch(_){}};window.history.pushState=function(){try{return origP.apply(this,arguments);}catch(_){}};}}catch(_){}
+var report=function(msg){try{window.parent.postMessage({type:'__workbook_runtime_error',message:String(msg||'Runtime error').slice(0,300)},'*');}catch(_){}};
+window.addEventListener('error',function(ev){if(ev&&ev.message){report(ev.message+(ev.lineno?' (line '+ev.lineno+')':''));}});
+window.addEventListener('unhandledrejection',function(ev){var r=ev&&ev.reason;report(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});
+}catch(_){}
+})();</script>`;
+
+export function prepareWorkbookSrcDoc(htmlContent: string): string {
+  if (!htmlContent) return '';
+  if (/<head[^>]*>/i.test(htmlContent)) {
+    return htmlContent.replace(/<head[^>]*>/i, (match) => `${match}\n${SANDBOX_SHIM_SCRIPT}`);
+  }
+  if (/<html[^>]*>/i.test(htmlContent)) {
+    return htmlContent.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${SANDBOX_SHIM_SCRIPT}</head>`);
+  }
+  return `<!doctype html><html><head><meta charset="UTF-8">${SANDBOX_SHIM_SCRIPT}</head><body>${htmlContent}</body></html>`;
+}
+

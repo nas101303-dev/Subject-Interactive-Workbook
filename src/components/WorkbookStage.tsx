@@ -9,37 +9,8 @@ import {
   PlayCircle,
   RotateCcw,
 } from 'lucide-react';
-import { inspectWorkbookHtmlMedia } from '../lib/htmlMediaInspector';
+import { inspectWorkbookHtmlMedia, prepareWorkbookSrcDoc } from '../lib/htmlMediaInspector';
 import type { Chapter, Subject, Workbook } from '../types';
-
-const STORAGE_BRIDGE_MARKER = 'data-workbook-storage-bridge';
-
-function createWorkbookSrcDoc(html: string, workbookId: string): string {
-  const storageKey = `interactive-workbook-storage:${workbookId}`;
-  let initialStorage: Record<string, string> = {};
-
-  try {
-    const saved = window.localStorage.getItem(storageKey);
-    if (saved) {
-      const parsed: unknown = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        initialStorage = Object.fromEntries(
-          Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-        );
-      }
-    }
-  } catch (error) {
-    console.warn('Workbook progress could not be loaded from this browser:', error);
-  }
-
-  // Escape HTML-sensitive characters so saved values cannot terminate the injected script.
-  const seed = JSON.stringify(initialStorage).replace(/</g, '\\u003c');
-  const bridge = `<script ${STORAGE_BRIDGE_MARKER}>\n(() => {\n  const values = ${seed};\n  const notify = (operation, key, value) => {\n    try { window.parent.postMessage({ __workbookStorageBridge: true, operation, key, value }, '*'); } catch (_) {}\n  };\n  const storage = {\n    get length() { return Object.keys(values).length; },\n    key(index) { return Object.keys(values)[index] ?? null; },\n    getItem(key) { key = String(key); return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null; },\n    setItem(key, value) { key = String(key); value = String(value); values[key] = value; notify('set', key, value); },\n    removeItem(key) { key = String(key); delete values[key]; notify('remove', key); },\n    clear() { Object.keys(values).forEach(key => delete values[key]); notify('clear'); }\n  };\n  try { Object.defineProperty(window, 'localStorage', { configurable: true, value: storage }); } catch (error) { console.warn('Workbook storage bridge unavailable:', error); }\n})();\n</script>`;
-
-  if (new RegExp(`<script\\b[^>]*${STORAGE_BRIDGE_MARKER}`, 'i').test(html)) return html;
-  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (head) => `${head}${bridge}`);
-  return `${bridge}${html}`;
-}
 
 interface WorkbookStageProps {
   subject: Subject | null;
@@ -51,57 +22,41 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
   const [instanceKey, setInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMediaPanel, setShowMediaPanel] = useState(true);
-  const workbookFrameRef = useRef<HTMLIFrameElement>(null);
-
-  const workbookSrcDoc = useMemo(
-    () => (workbook ? createWorkbookSrcDoc(workbook.htmlContent, workbook.id) : ''),
-    [workbook]
-  );
+  const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
-    if (!workbook) return;
-    const frame = workbookFrameRef.current;
-    if (!frame) return;
-
-    const handleStorageMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow) return;
-      const message = event.data;
-      if (!message || message.__workbookStorageBridge !== true) return;
-
-      const key = `interactive-workbook-storage:${workbook.id}`;
-      let values: Record<string, string> = {};
-      try {
-        const saved = window.localStorage.getItem(key);
-        if (saved) {
-          const parsed: unknown = JSON.parse(saved);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            values = Object.fromEntries(
-              Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-            );
-          }
-        }
-        if (message.operation === 'set' && typeof message.key === 'string' && typeof message.value === 'string') {
-          values[message.key] = message.value;
-        } else if (message.operation === 'remove' && typeof message.key === 'string') {
-          delete values[message.key];
-        } else if (message.operation === 'clear') {
-          values = {};
-        } else {
-          return;
-        }
-        window.localStorage.setItem(key, JSON.stringify(values));
-      } catch (error) {
-        console.warn('Workbook progress could not be saved in this browser:', error);
-      }
-    };
-
-    window.addEventListener('message', handleStorageMessage);
-    return () => window.removeEventListener('message', handleStorageMessage);
+    setRuntimeErrors([]);
   }, [workbook?.id, instanceKey]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const payload = event.data as { type?: unknown; message?: unknown } | null;
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        payload.type !== '__workbook_runtime_error' ||
+        typeof payload.message !== 'string'
+      ) {
+        return;
+      }
+      const clean = payload.message.trim().slice(0, 300);
+      if (!clean) return;
+      setRuntimeErrors((prev) => (prev.includes(clean) || prev.length >= 5 ? prev : [...prev, clean]));
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
 
   const mediaAudit = useMemo(() => {
     if (!workbook) return { diagnostics: [], companionEmbeds: [] };
     return inspectWorkbookHtmlMedia(workbook.htmlContent);
+  }, [workbook]);
+
+  const preparedSrcDoc = useMemo(() => {
+    if (!workbook || !workbook.htmlContent?.trim()) return '';
+    return prepareWorkbookSrcDoc(workbook.htmlContent);
   }, [workbook]);
 
   const blockingIssues = useMemo(
@@ -149,12 +104,12 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
     <div
       className={
         isFullscreen
-          ? 'fixed inset-0 z-50 bg-slate-50 flex flex-col p-4 md:p-6 overflow-y-auto'
+          ? 'fixed inset-0 z-50 bg-slate-50 flex flex-col p-4 md:p-6'
           : 'bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col'
       }
     >
       {/* Stage Header Bar */}
-      <div className="px-5 py-4 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-4 rounded-t-xl">
+      <div className="px-5 py-4 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-4 rounded-t-xl shrink-0">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums mb-1">
             <span>{subject.code}</span>
@@ -230,7 +185,7 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
 
       {/* Diagnostic Banner for Local / Broken Video Paths */}
       {blockingIssues.length > 0 && (
-        <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs space-y-1">
+        <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs space-y-1 shrink-0">
           <div className="flex items-center gap-2 font-semibold">
             <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
             <span>Video source issue detected in this HTML workbook:</span>
@@ -247,9 +202,24 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
         </div>
       )}
 
+      {/* Runtime Error Banner if the Uploaded HTML Script Fails */}
+      {runtimeErrors.length > 0 && (
+        <div className="px-5 py-3 bg-red-50 border-b border-red-200 text-red-950 text-xs space-y-1 shrink-0">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+            <span>Script error inside uploaded HTML workbook:</span>
+          </div>
+          <ul className="list-disc pl-6 space-y-0.5 font-mono text-[11px] text-red-900 break-words">
+            {runtimeErrors.map((err, idx) => (
+              <li key={`${idx}-${err.slice(0, 20)}`}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Companion Video Player for Embedded YouTube / Vimeo / Google Drive Videos */}
       {showMediaPanel && mediaAudit.companionEmbeds.length > 0 && (
-        <div className="px-5 py-4 bg-slate-100 border-b border-slate-200 space-y-3">
+        <div className="px-5 py-4 bg-slate-100 border-b border-slate-200 space-y-3 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
             <span className="font-semibold">
               Embedded Video Player (outside isolated workbook sandbox so streaming works)
@@ -296,27 +266,41 @@ export function WorkbookStage({ subject, chapter, workbook }: WorkbookStageProps
       )}
 
       {/* Sandboxed Interactive HTML Viewport (omits allow-same-origin for XSS isolation) */}
-      <div
-        className={
-          isFullscreen
-            ? 'flex-1 min-h-[420px] bg-white border border-t-0 border-slate-200 rounded-b-xl overflow-hidden'
-            : 'bg-slate-50'
-        }
-      >
-        <iframe
-          key={`${workbook.id}-${instanceKey}`}
-          title={workbook.title}
-          ref={workbookFrameRef}
-          srcDoc={workbookSrcDoc}
-          sandbox="allow-scripts allow-forms allow-modals allow-popups allow-presentation"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-          allowFullScreen
-          referrerPolicy="strict-origin-when-cross-origin"
+      {!preparedSrcDoc ? (
+        <div className="p-10 min-h-[320px] flex flex-col items-center justify-center text-center bg-slate-50">
+          <AlertCircle className="w-6 h-6 text-amber-700 mb-2" />
+          <h4 className="text-sm font-semibold text-slate-900 mb-1">
+            This workbook has no HTML content
+          </h4>
+          <p className="text-xs text-slate-600 max-w-sm">
+            Please re-upload the HTML file in Lecturer Mode to restore this workbook.
+          </p>
+        </div>
+      ) : (
+        <div
           className={
-            isFullscreen ? 'w-full h-full border-0 bg-white' : 'w-full h-[640px] border-0 bg-white'
+            isFullscreen
+              ? 'flex-1 min-h-0 flex flex-col bg-white border border-t-0 border-slate-200 rounded-b-xl overflow-hidden'
+              : 'bg-slate-50'
           }
-        />
-      </div>
+        >
+          <iframe
+            ref={iframeRef}
+            key={`${workbook.id}-${instanceKey}`}
+            title={workbook.title}
+            srcDoc={preparedSrcDoc}
+            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-presentation allow-downloads"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            className={
+              isFullscreen
+                ? 'flex-1 w-full min-h-[420px] border-0 bg-white'
+                : 'w-full h-[640px] border-0 bg-white'
+            }
+          />
+        </div>
+      )}
     </div>
   );
 }

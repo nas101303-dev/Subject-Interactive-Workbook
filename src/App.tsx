@@ -31,24 +31,33 @@ function WorkspaceApp() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [workbooks, setWorkbooks] = useState<Workbook[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [selectedWorkbookId, setSelectedWorkbookId] = useState<string | null>(null);
 
   useEffect(() => {
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result?.user) {
-          setMode('lecturer');
-        }
-      })
-      .catch((err) => {
-        const code = (err as { code?: string })?.code || '';
-        setAuthError({
-          code,
-          message: err instanceof Error ? err.message : 'Redirect sign-in failed.',
+    try {
+      getRedirectResult(auth)
+        .then((result) => {
+          if (result?.user) {
+            setMode('lecturer');
+          }
+        })
+        .catch((err) => {
+          const code = (err as { code?: string })?.code || '';
+          setAuthError({
+            code,
+            message: err instanceof Error ? err.message : 'Redirect sign-in failed.',
+          });
         });
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      setAuthError({
+        code,
+        message: err instanceof Error ? err.message : 'Unable to check redirect sign-in.',
       });
+    }
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -77,11 +86,21 @@ function WorkspaceApp() {
   const loadCurriculum = useCallback(async () => {
     if (!authReady) return;
     setDataLoading(true);
+    setDataError(null);
     try {
       const data = await fetchCurriculumData(isLecturer);
       setSubjects(data.subjects);
       setChapters(data.chapters);
       setWorkbooks(data.workbooks);
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Unable to load subjects from database.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        // plain string
+      }
+      setDataError(msg);
     } finally {
       setDataLoading(false);
     }
@@ -236,6 +255,22 @@ function WorkspaceApp() {
             });
           }}
         />
+
+        {dataError && (
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 text-red-900 rounded-xl px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>Could not load subjects: {dataError}</span>
+            <button
+              type="button"
+              onClick={() => void loadCurriculum()}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Active Mode Workspace */}
         {mode === 'student' ? (
